@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Automatic Coil Alignment Simulator</title>
+<meta name="claude:search" content="Interactive simulation of automatic coil alignment for wireless EV charging. Offset the car's receiver coil, then watch an X–Y motorised transmitter coil run a coarse scan and hill-climbing search to maximise received power. Looks like a lab dashboard with a top-view canvas and live readouts.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#14202b;--mute:#5d6b78;--line:#d9dee3;--acc:#0b7a75;--warn:#c2410c;--ok:#15803d;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f161d;--card:#18222c;--ink:#e6edf3;--mute:#94a3b0;--line:#2b3946;--acc:#38c7bd;--warn:#fb923c;--ok:#4ade80;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f161d;--card:#18222c;--ink:#e6edf3;--mute:#94a3b0;--line:#2b3946;--acc:#38c7bd;--warn:#fb923c;--ok:#4ade80;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:16px}
+h1{font-size:20px;margin:0 0 2px}.sub{color:var(--mute);margin:0 0 14px;font-size:13px}
+.wrap{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:14px;max-width:1100px;margin:auto}
+@media(max-width:820px){.wrap{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+canvas{width:100%;display:block;border-radius:8px;touch-action:none}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.m{border:1px solid var(--line);border-radius:8px;padding:6px 8px}.m b{display:block;font-size:18px;font-variant-numeric:tabular-nums}.m span{font-size:11px;color:var(--mute)}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:7px 11px;cursor:pointer}
+button.p{background:var(--acc);color:#fff;border-color:var(--acc);font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}
+label{font-size:13px;color:var(--mute);display:flex;gap:8px;align-items:center;width:100%}label input{flex:1}label output{width:58px;text-align:right;color:var(--ink);font-variant-numeric:tabular-nums}
+ol{margin:6px 0 0;padding-left:0;list-style:none;font-size:13px}
+.st{padding:5px 8px;border-radius:6px;color:var(--mute);border-left:3px solid transparent}.st.on{background:color-mix(in srgb,var(--acc) 15%,transparent);color:var(--ink);border-left-color:var(--acc)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.chip{font-size:12px;padding:3px 8px;border-radius:99px;border:1px solid var(--line);color:var(--mute)}.chip.ok{color:var(--ok);border-color:var(--ok)}.chip.no{color:var(--warn);border-color:var(--warn)}
+h2{font-size:13px;margin:0 0 6px;color:var(--mute);text-transform:uppercase;letter-spacing:.04em}
+.note{font-size:12px;color:var(--mute);margin-top:8px}
+</style>
+</head>
+<body>
+<h1>Automatic Coil Alignment — Simulator</h1>
+<p class="sub">Team Volt Vikings · ground-side X–Y moving transmitter, power feedback and hill climbing. Efficiency model uses the measured data from Jeebklum et al. (2026).</p>
+<div class="wrap">
+<div class="card">
+<canvas id="cv" width="640" height="640" aria-label="Top view of the transmitter coil, car and receiver coil"></canvas>
+<div class="note">Top view. Colours show efficiency if the transmitter were at that spot. Drag the car (or use the controls) to set the parking offset, then press Start.</div>
+</div>
+<div style="display:grid;gap:14px;align-content:start">
+<div class="card">
+<h2>Parking offset</h2>
+<label>ΔX <input id="sx" type="range" min="-30" max="30" step="0.5" value="18"><output id="ox"></output></label>
+<label>ΔY <input id="sy" type="range" min="-30" max="30" step="0.5" value="-12"><output id="oy"></output></label>
+<div class="row"><button data-d="1,0">+X</button><button data-d="-1,0">−X</button><button data-d="0,1">+Y</button><button data-d="0,-1">−Y</button><button id="rnd">Random</button></div>
+<label>Sim speed <input id="sp" type="range" min="1" max="10" step="1" value="4"><output id="spo"></output></label>
+<div class="row"><button class="p" id="go">Start alignment</button><button id="pause" disabled>Pause</button><button id="rst">Reset</button></div>
+</div>
+<div class="card">
+<div class="grid">
+<div class="m"><span>Alignment error</span><b id="e">–</b></div>
+<div class="m"><span>Efficiency η</span><b id="eta">–</b></div>
+<div class="m"><span>Aligned power regained</span><b id="reg">–</b></div>
+<div class="m"><span>Received power J</span><b id="J">–</b></div>
+<div class="m"><span>Hill-climb step</span><b id="stp">–</b></div>
+<div class="m"><span>Time</span><b id="tm">0.0 s</b></div>
+</div>
+<canvas id="ch" width="600" height="150" style="margin-top:10px"></canvas>
+<div class="chips"><span class="chip" id="c1">error ≤ 1 cm</span><span class="chip" id="c2">≥ 90% regained</span><span class="chip" id="c3">&lt; 30 s</span><span class="chip" id="led">Aligned LED off</span></div>
+</div>
+<div class="card">
+<h2>Controller stage</h2>
+<ol>
+<li class="st" id="s1"><b>Stage 1 · scanAlign()</b> — coarse X–Y scan, store best J, move Tx there</li>
+<li class="st" id="s2"><b>Stage 2 · hillClimb()</b> — try ±X, ±Y, move to the best, halve the step if no gain</li>
+<li class="st" id="s3"><b>Stop</b> — minimum step reached, “Aligned” LED on</li>
+</ol>
+<div class="note">Without alignment the offset shown costs power; limit switches clamp Tx travel to ±35 cm. Distances use the paper’s scale; the lab prototype is scaled down.</div>
+</div>
+</div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const XT=[75.78,74.95,72.53,62.38,48.89,3.8,4.32,5.31],YT=[75.6,75.12,74.92,64.7,46.01,4.51,5.37,6.1];
+const E0=75.78,PIN=10,LIM=35,R=40,V=20;
+function ip(a,d){d=Math.abs(d);if(d>=35)return a[7];const i=Math.floor(d/5),f=d/5-i;return a[i]*(1-f)+a[i+1]*f}
+const eta=(dx,dy)=>ip(XT,dx)*ip(YT,dy)/E0;
+const cl=v=>Math.max(-LIM,Math.min(LIM,v));
+const gauss=()=>(Math.random()+Math.random()+Math.random()-1.5)*1.15;
+let tx=0,ty=0,rx=18,ry=-12,simT=0,step=0,stage=0,gen=null,running=false,paused=false,dt=0,hist=[],scan=[],trail=[[0,0]],last=0;
+const cv=$('cv'),cx=cv.getContext('2d'),ch=$('ch'),cc=ch.getContext('2d');
+const hm=document.createElement('canvas');hm.width=hm.height=2*R;
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function heat(){const g=hm.getContext('2d'),im=g.createImageData(2*R,2*R);
+ for(let j=0;j<2*R;j++)for(let i=0;i<2*R;i++){const x=i-R+.5,y=R-j-.5,t=Math.min(1,eta(rx-x,ry-y)/E0);
+  const p=(j*2*R+i)*4,r=t<.5?20+t*2*40:60+(t-.5)*2*195,gg=60+t*170,b=t<.5?110+t*2*30:140-(t-.5)*2*110;
+  im.data[p]=r;im.data[p+1]=gg;im.data[p+2]=b;im.data[p+3]=150}
+ g.putImageData(im,0,0)}
+const readJ=()=>{let s=0;for(let k=0;k<3;k++)s+=eta(rx-tx,ry-ty)+gauss()*.1;return s/3*PIN/100};
+function* wait(t){let e=0;while(e<t){e+=dt;yield}}
+function* moveTo(x,y){while(true){const a=x-tx,b=y-ty,d=Math.hypot(a,b),s=V*dt;if(d<=s){tx=x;ty=y;return}tx+=a/d*s;ty+=b/d*s;yield}}
+function setStage(n){stage=n;['s1','s2','s3'].forEach((k,i)=>$(k).classList.toggle('on',i===n-1))}
+function* controller(){
+ setStage(1);let bJ=-1,bx=0,by=0,dir=1;
+ for(const x of [-30,-15,0,15,30]){for(const y of (dir>0?[-30,-15,0,15,30]:[30,15,0,-15,-30])){
+   yield*moveTo(x,y);yield*wait(.15);const j=readJ();scan.push([x,y,j]);if(j>bJ){bJ=j;bx=x;by=y}}dir=-dir}
+ yield*moveTo(bx,by);
+ setStage(2);step=5;
+ for(let it=0;it<200&&step>=.25;it++){
+  yield*wait(.15);const j0=readJ(),px=tx,py=ty;let b=null,best=j0+.012;
+  for(const[a,c]of[[1,0],[-1,0],[0,1],[0,-1]]){const qx=cl(px+a*step),qy=cl(py+c*step);
+   yield*moveTo(qx,qy);yield*wait(.15);const j=readJ();if(j>best){best=j;b=[qx,qy]}}
+  if(b)yield*moveTo(b[0],b[1]);else{yield*moveTo(px,py);step/=2}}
+ setStage(3);running=false;$('led').textContent='Aligned LED on';$('led').className='chip ok';
+ $('pause').disabled=true;ui(true)}
+function ui(fin){const e=Math.hypot(rx-tx,ry-ty),et=eta(rx-tx,ry-ty);
+ $('e').textContent=e.toFixed(1)+' cm';$('eta').textContent=et.toFixed(1)+'%';$('reg').textContent=(et/E0*100).toFixed(0)+'%';
+ $('J').textContent=(et*PIN/100).toFixed(2)+' W';$('stp').textContent=stage>=2?step.toFixed(2)+' cm':'–';$('tm').textContent=simT.toFixed(1)+' s';
+ if(fin){const f=(id,ok)=>{$(id).className='chip '+(ok?'ok':'no')};f('c1',e<=1);f('c2',et/E0>=.9);f('c3',simT<30)}}
+function draw(){const W=cv.width,s=W/(2*R),P=(x,y)=>[W/2+x*s,W/2-y*s];
+ cx.clearRect(0,0,W,W);cx.imageSmoothingEnabled=true;cx.drawImage(hm,0,0,W,W);
+ const ink=css('--ink'),mute=css('--mute'),acc=css('--acc');
+ cx.strokeStyle=mute;cx.lineWidth=1;cx.setLineDash([6,6]);const[a,b]=P(-LIM,LIM);cx.strokeRect(a,b,2*LIM*s,2*LIM*s);cx.setLineDash([]);
+ for(const[x,y,j]of scan){const[u,v]=P(x,y);cx.fillStyle=ink;cx.globalAlpha=.55;cx.beginPath();cx.arc(u,v,3,0,7);cx.fill();cx.globalAlpha=1}
+ cx.strokeStyle=ink;cx.globalAlpha=.7;cx.lineWidth=2;cx.beginPath();trail.forEach(([x,y],i)=>{const[u,v]=P(x,y);i?cx.lineTo(u,v):cx.moveTo(u,v)});cx.stroke();cx.globalAlpha=1;
+ let[u,v]=P(rx,ry);cx.fillStyle='rgba(120,130,140,.45)';cx.strokeStyle=ink;cx.lineWidth=2;
+ cx.beginPath();cx.roundRect(u-18*s,v-36*s,36*s,72*s,10*s);cx.fill();cx.stroke();
+ cx.fillStyle=ink;cx.globalAlpha=.5;for(const dx of[-18,18])for(const dy of[-24,24])cx.fillRect(u+dx*s-3*s,v+dy*s-6*s,6*s,12*s);cx.globalAlpha=1;
+ cx.setLineDash([5,4]);cx.strokeStyle=ink;cx.lineWidth=2;cx.beginPath();cx.arc(u,v,12*s,0,7);cx.stroke();cx.setLineDash([]);
+ cx.fillStyle=ink;cx.font=(12*s*.9|0)+'px system-ui';cx.textAlign='center';cx.fillText('Rx',u,v+4*s);
+ const[tu,tv]=P(tx,ty),[l,t]=P(-LIM,ty),[r2]=P(LIM,ty),[,tp]=P(0,LIM),[,bt]=P(0,-LIM);
+ cx.strokeStyle=mute;cx.lineWidth=4;cx.beginPath();cx.moveTo(l,tv);cx.lineTo(r2,tv);cx.moveTo(tu,tp);cx.lineTo(tu,bt);cx.stroke();
+ cx.fillStyle=acc;cx.strokeStyle=css('--card');cx.lineWidth=2;cx.beginPath();cx.arc(tu,tv,12*s,0,7);cx.globalAlpha=.85;cx.fill();cx.globalAlpha=1;cx.stroke();
+ cx.fillStyle='#fff';cx.fillText('Tx',tu,tv+4*s);
+ if(stage===3){cx.fillStyle=css('--ok');cx.beginPath();cx.arc(W-22,22,8,0,7);cx.fill()}
+ // chart
+ const w=ch.width,h=ch.height;cc.clearRect(0,0,w,h);cc.fillStyle=mute;cc.font='12px system-ui';cc.fillText('Efficiency η (%) vs time',6,14);
+ cc.strokeStyle=css('--line');cc.lineWidth=1;cc.strokeRect(30,22,w-38,h-40);
+ const tmax=Math.max(30,simT);cc.textAlign='right';cc.fillText('75',27,32);cc.fillText('0',27,h-14);cc.textAlign='left';cc.fillText(tmax.toFixed(0)+' s',w-34,h-4);
+ cc.strokeStyle=acc;cc.lineWidth=2;cc.beginPath();hist.forEach(([t,e],i)=>{const x=30+t/tmax*(w-38),y=h-18-e/E0*(h-40);i?cc.lineTo(x,y):cc.moveTo(x,y)});cc.stroke()}
+function frame(now){const d=Math.min(.05,(now-last)/1000);last=now;
+ if(running&&!paused){dt=d*(+$('sp').value);simT+=dt;gen.next();trail.push([tx,ty]);if(trail.length>3000)trail.shift();hist.push([simT,eta(rx-tx,ry-ty)]);ui(stage===3)}
+ draw();requestAnimationFrame(frame)}
+function setRx(x,y){rx=Math.max(-30,Math.min(30,Math.round(x*2)/2));ry=Math.max(-30,Math.min(30,Math.round(y*2)/2));$('sx').value=rx;$('sy').value=ry;$('ox').textContent=rx+' cm';$('oy').textContent=ry+' cm';heat();ui()}
+function reset(){tx=ty=0;simT=0;step=0;stage=0;gen=null;running=false;paused=false;hist=[];scan=[];trail=[[0,0]];
+ ['s1','s2','s3'].forEach(k=>$(k).classList.remove('on'));['c1','c2','c3'].forEach(k=>$(k).className='chip');$('led').className='chip';$('led').textContent='Aligned LED off';
+ $('go').disabled=false;$('pause').disabled=true;$('pause').textContent='Pause';lock(false);ui()}
+function lock(f){['sx','sy','rnd'].forEach(i=>$(i).disabled=f);document.querySelectorAll('[data-d]').forEach(b=>b.disabled=f)}
+$('go').onclick=()=>{reset();gen=controller();running=true;$('go').disabled=true;$('pause').disabled=false;lock(true)};
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume':'Pause'};
+$('rst').onclick=reset;
+$('sx').oninput=e=>setRx(+e.target.value,ry);$('sy').oninput=e=>setRx(rx,+e.target.value);
+$('sp').oninput=e=>$('spo').textContent=e.target.value+'×';
+$('rnd').onclick=()=>setRx((Math.random()*60-30),(Math.random()*60-30));
+document.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{const[a,c]=b.dataset.d.split(',').map(Number);setRx(a*20,c*20)});
+let drag=false;const pt=e=>{const r=cv.getBoundingClientRect();return[((e.clientX-r.left)/r.width-.5)*2*R,-((e.clientY-r.top)/r.height-.5)*2*R]};
+cv.onpointerdown=e=>{if(running)return;drag=true;cv.setPointerCapture(e.pointerId);setRx(...pt(e))};
+cv.onpointermove=e=>{if(drag)setRx(...pt(e))};cv.onpointerup=()=>drag=false;
+$('spo').textContent='4×';setRx(18,-12);reset();requestAnimationFrame(t=>{last=t;frame(t)});
+</script>
+</body>
+</html>
